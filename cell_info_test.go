@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// ============================================================================
-// Types for Cell Info Fixtures
-// ============================================================================
-
 type numCellsFixture struct {
 	Resolution int    `json:"resolution"`
 	Count      uint64 `json:"count"`
@@ -39,10 +35,6 @@ func loadCellInfoFixtures(t *testing.T) cellInfoFixtures {
 	}
 	return fixtures
 }
-
-// ============================================================================
-// Tests
-// ============================================================================
 
 func TestNumCells(t *testing.T) {
 	fixtures := loadCellInfoFixtures(t)

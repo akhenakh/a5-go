@@ -1,9 +1,7 @@
 package a5
 
 import (
-	"fmt"
 	"math"
-	"strconv"
 )
 
 func degToRad(d float64) float64 { return d * math.Pi / 180.0 }
@@ -68,16 +66,6 @@ func normalizeLongitudes(contour []lonLat) []lonLat {
 		res[i] = lonLat{lon, pt.Lat}
 	}
 	return res
-}
-
-// ParseHex utility helper formats a hex string to a uint64
-func ParseHex(hexStr string) (uint64, error) {
-	return strconv.ParseUint(hexStr, 16, 64)
-}
-
-// FormatHex utility helper formats a uint64 cell ID into hex
-func FormatHex(val uint64) string {
-	return fmt.Sprintf("%x", val)
 }
 
 func isLayoutClockwise(layout []orientation) bool {

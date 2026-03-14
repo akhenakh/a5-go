@@ -45,17 +45,17 @@ func loadPopulatedPlaces(t *testing.T) geoJSONFeatureCollection {
 }
 
 func TestWorldCellForResolutionMinus1(t *testing.T) {
-	cellID, err := FromPoint(geom.XY{X: 0.0, Y: 0.0}, -1)
+	cell, err := FromPoint(geom.XY{X: 0.0, Y: 0.0}, -1)
 	if err != nil {
 		t.Fatalf("Failed to get cell: %v", err)
 	}
-	if cellID != WorldCell {
-		t.Errorf("Expected WorldCell (0), got %d", cellID)
+	if cell != WorldCell {
+		t.Errorf("Expected WorldCell (0), got %d", cell)
 	}
 }
 
 func TestWorldCellCenter(t *testing.T) {
-	pt, err := Center(WorldCell)
+	pt, err := WorldCell.Center()
 	if err != nil {
 		t.Fatalf("Failed to get center: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestWorldCellCenter(t *testing.T) {
 }
 
 func TestWorldCellBoundary(t *testing.T) {
-	_, err := Boundary(WorldCell, 0)
+	_, err := WorldCell.Boundary(0)
 	if err == nil {
 		t.Errorf("Expected error when requesting boundary for WorldCell, got nil")
 	} else if err.Error() != "WorldCell is unbounded" {
@@ -78,13 +78,13 @@ func TestAntimeridianCellLongitudeSpan(t *testing.T) {
 	segments := []int{1, 10, 0}
 
 	for _, cellHex := range antimeridianCells {
-		cellID, err := ParseHex(cellHex)
-		if err != nil {
-			t.Fatalf("Failed to parse hex %s: %v", cellHex, err)
+		cell := CellFromString(cellHex)
+		if !cell.IsValid() {
+			t.Fatalf("Failed to parse hex %s", cellHex)
 		}
 
 		for _, seg := range segments {
-			boundary, err := Boundary(cellID, seg)
+			boundary, err := cell.Boundary(seg)
 			if err != nil {
 				t.Fatalf("Failed to get boundary for cell %s with %d segments: %v", cellHex, seg, err)
 			}
@@ -142,32 +142,32 @@ func TestCellBoundaryContainsOriginalPoint(t *testing.T) {
 				continue
 			}
 
-			cellID, err := FromPoint(geom.XY{X: pt.Lon, Y: pt.Lat}, res)
+			cell, err := FromPoint(geom.XY{X: pt.Lon, Y: pt.Lat}, res)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s Res %d: Error getting cell ID: %v", pointKey, res, err))
 				continue
 			}
 
-			_, err = Boundary(cellID, 0)
+			_, err = cell.Boundary(0)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s Res %d: Error getting boundary: %v", pointKey, res, err))
 				continue
 			}
 
-			cell, err := Deserialize(cellID)
+			d, err := cell.data()
 			if err != nil {
-				failures = append(failures, fmt.Sprintf("%s Res %d: Error deserializing cell: %v", pointKey, res, err))
+				failures = append(failures, fmt.Sprintf("%s Res %d: Error extracting cell data: %v", pointKey, res, err))
 				continue
 			}
 
-			containsResult, err := containsPoint(cell, pt)
+			containsResult, err := containsPoint(d, pt)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s Res %d: Error checking containment: %v", pointKey, res, err))
 				continue
 			}
 
 			if containsResult < 0.0 {
-				failures = append(failures, fmt.Sprintf("%s Res %d: Cell %d does not contain the original point", pointKey, res, cellID))
+				failures = append(failures, fmt.Sprintf("%s Res %d: Cell %d does not contain the original point", pointKey, res, cell))
 			}
 		}
 	}

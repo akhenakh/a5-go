@@ -3,7 +3,6 @@ package a5
 import (
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 )
 
@@ -56,18 +55,18 @@ func TestEncodesResolutionCorrectly(t *testing.T) {
 	segment := 4
 
 	for i, expectedBinary := range fixtures.ResolutionMasks {
-		cell := Cell{
+		data := cellData{
 			OriginID:   originID,
 			Segment:    segment,
 			S:          0,
 			Resolution: i,
 		}
-		serialized, err := Serialize(cell)
+		cell, err := data.toCell()
 		if err != nil {
 			t.Errorf("Failed to serialize cell at resolution %d: %v", i, err)
 			continue
 		}
-		actualBinary := formatBinary(serialized, 64)
+		actualBinary := formatBinary(uint64(cell), 64)
 		if actualBinary != expectedBinary {
 			t.Errorf("Resolution %d: expected %s, got %s", i, expectedBinary, actualBinary)
 		}
@@ -86,7 +85,8 @@ func TestCorrectlyExtractsResolution(t *testing.T) {
 			t.Errorf("Failed to parse binary at index %d: %v", i, err)
 			continue
 		}
-		resolution := Resolution(n)
+		c := Cell(n)
+		resolution := c.Resolution()
 		if resolution != i {
 			t.Errorf("Resolution %d: expected %d, got %d", i, i, resolution)
 		}
@@ -96,23 +96,23 @@ func TestCorrectlyExtractsResolution(t *testing.T) {
 func TestRoundTripTestIDs(t *testing.T) {
 	fixtures := loadSerializationFixtures(t)
 	for _, id := range fixtures.TestIDs {
-		serialized, err := ParseHex(id)
-		if err != nil {
-			t.Errorf("Failed to parse hex %s: %v", id, err)
+		cell := CellFromString(id)
+		if !cell.IsValid() {
+			t.Errorf("Failed to parse hex %s", id)
 			continue
 		}
-		deserialized, err := Deserialize(serialized)
+		d, err := cell.data()
 		if err != nil {
-			t.Errorf("Failed to deserialize %s: %v", id, err)
+			t.Errorf("Failed to destructure data for %s: %v", id, err)
 			continue
 		}
-		reserialized, err := Serialize(deserialized)
+		reserialized, err := d.toCell()
 		if err != nil {
 			t.Errorf("Failed to reserialize %s: %v", id, err)
 			continue
 		}
-		if reserialized != serialized {
-			t.Errorf("Round trip failed for %s: got %x, want %x", id, reserialized, serialized)
+		if reserialized != cell {
+			t.Errorf("Round trip failed for %s: got %x, want %x", id, reserialized, cell)
 		}
 	}
 }
@@ -122,18 +122,18 @@ func TestSerializeDeserializeRoundTrip(t *testing.T) {
 	segment := 4
 
 	for resolution := 0; resolution <= MaxResolution; resolution++ {
-		cell := Cell{
+		data := cellData{
 			OriginID:   originID,
 			Segment:    segment,
 			S:          0,
 			Resolution: resolution,
 		}
-		serialized, err := Serialize(cell)
+		cell, err := data.toCell()
 		if err != nil {
 			t.Errorf("Failed to serialize at resolution %d: %v", resolution, err)
 			continue
 		}
-		deserialized, err := Deserialize(serialized)
+		deserialized, err := cell.data()
 		if err != nil {
 			t.Errorf("Failed to deserialize at resolution %d: %v", resolution, err)
 			continue
@@ -157,8 +157,8 @@ func TestSerializeDeserializeRoundTrip(t *testing.T) {
 		if deserialized.Resolution != resolution {
 			t.Errorf("Resolution %d: resolution mismatch, got %d", resolution, deserialized.Resolution)
 		}
-		if Resolution(serialized) != resolution {
-			t.Errorf("Resolution %d: Resolution returned %d", resolution, Resolution(serialized))
+		if cell.Resolution() != resolution {
+			t.Errorf("Resolution %d: Resolution returned %d", resolution, cell.Resolution())
 		}
 	}
 }
@@ -166,25 +166,25 @@ func TestSerializeDeserializeRoundTrip(t *testing.T) {
 func TestChildrenParent(t *testing.T) {
 	fixtures := loadSerializationFixtures(t)
 	for _, id := range fixtures.TestIDs {
-		cell, err := ParseHex(id)
-		if err != nil {
-			t.Errorf("Failed to parse hex %s: %v", id, err)
+		cell := CellFromString(id)
+		if !cell.IsValid() {
+			t.Errorf("Failed to parse hex %s", id)
 			continue
 		}
-		resolution := Resolution(cell)
+		resolution := cell.Resolution()
 		if resolution >= MaxResolution {
 			continue
 		}
-		children, err := Children(cell, -1)
+		children, err := cell.Children(-1)
 		if err != nil {
 			t.Errorf("Failed to get children for %s: %v", id, err)
 			continue
 		}
 		for _, child := range children {
-			if Resolution(child) != resolution+1 {
+			if child.Resolution() != resolution+1 {
 				continue
 			}
-			parent, err := Parent(child, -1)
+			parent, err := child.Parent(-1)
 			if err != nil {
 				t.Errorf("Failed to get parent for child of %s: %v", id, err)
 				continue
@@ -199,12 +199,12 @@ func TestChildrenParent(t *testing.T) {
 func TestChildrenSameResolution(t *testing.T) {
 	fixtures := loadSerializationFixtures(t)
 	for _, id := range fixtures.TestIDs {
-		cell, err := ParseHex(id)
-		if err != nil {
+		cell := CellFromString(id)
+		if !cell.IsValid() {
 			continue
 		}
-		resolution := Resolution(cell)
-		children, err := Children(cell, resolution)
+		resolution := cell.Resolution()
+		children, err := cell.Children(resolution)
 		if err != nil {
 			continue
 		}
@@ -217,12 +217,12 @@ func TestChildrenSameResolution(t *testing.T) {
 func TestParentSameResolution(t *testing.T) {
 	fixtures := loadSerializationFixtures(t)
 	for _, id := range fixtures.TestIDs {
-		cell, err := ParseHex(id)
-		if err != nil {
+		cell := CellFromString(id)
+		if !cell.IsValid() {
 			continue
 		}
-		resolution := Resolution(cell)
-		parent, err := Parent(cell, resolution)
+		resolution := cell.Resolution()
+		parent, err := cell.Parent(resolution)
 		if err != nil {
 			continue
 		}
@@ -233,15 +233,15 @@ func TestParentSameResolution(t *testing.T) {
 }
 
 func formatBinary(n uint64, width int) string {
-	var bin strings.Builder
+	bin := ""
 	for i := width - 1; i >= 0; i-- {
 		if n&(1<<i) != 0 {
-			bin.WriteString("1")
+			bin += "1"
 		} else {
-			bin.WriteString("0")
+			bin += "0"
 		}
 	}
-	return bin.String()
+	return bin
 }
 
 func parseBinary(s string) (uint64, error) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 
 	"github.com/peterstace/simplefeatures/geom"
 )
@@ -21,7 +22,9 @@ const (
 	FirstHilbertResolution = 2
 	MaxResolution          = 30
 	HilbertStartBit        = 58
-	WorldCell              = uint64(0)
+
+	WorldCell   Cell = 0
+	InvalidCell Cell = math.MaxUint64
 )
 
 const (
@@ -33,41 +36,28 @@ const (
 	interhedralAngle = 1.1071487177940904 // π - dihedralAngle
 )
 
-// lonLat represents Geographic coordinates.
-type lonLat struct {
-	Lon, Lat float64
+// Cell is an Index that identifies a single cell at a resolution.
+type Cell uint64
+
+// cellData represents the destructured payload for a Cell.
+type cellData struct {
+	OriginID   uint8
+	Segment    int
+	S          uint64
+	Resolution int
 }
 
-// spherical coordinates centered on unit sphere.
-type spherical struct {
-	Theta, Phi float64
-}
-
-// cartesian coordinates in 3D (unit sphere).
-type cartesian struct {
-	X, Y, Z float64
-}
-
-// polar coordinates on a 2D plane.
-type polar struct {
-	Rho, Gamma float64
-}
-
-// face represents 2D cartesian coordinates on a dodecahedron face.
-type face struct {
-	X, Y float64
-}
+type lonLat struct{ Lon, Lat float64 }
+type spherical struct{ Theta, Phi float64 }
+type cartesian struct{ X, Y, Z float64 }
+type polar struct{ Rho, Gamma float64 }
+type face struct{ X, Y float64 }
 
 type ij struct{ X, Y float64 }
 type kj struct{ X, Y float64 }
 
-type faceTriangle struct {
-	A, B, C face
-}
-
-type sphericalTriangle struct {
-	A, B, C cartesian
-}
+type faceTriangle struct{ A, B, C face }
+type sphericalTriangle struct{ A, B, C cartesian }
 
 type orientation int
 
@@ -79,14 +69,6 @@ const (
 	vw
 	wv
 )
-
-// Cell represents a discrete global grid cell in the A5 hierarchy.
-type Cell struct {
-	OriginID   uint8
-	Segment    int
-	S          uint64
-	Resolution int
-}
 
 type anchor struct {
 	Q      uint8
@@ -109,7 +91,6 @@ type origin struct {
 }
 
 // Global State & Precomputations
-
 var (
 	origins            [12]origin
 	crs                []cartesian
@@ -272,7 +253,6 @@ func initCRS() {
 }
 
 func initDodecahedronCaches() {
-	// Must initialize faceTriangles first
 	for i := range 10 {
 		faceTriangles[i] = computeFaceTriangle(i, false, false)
 		faceTriangles[10+i] = computeFaceTriangle(i, true, false)
@@ -362,8 +342,6 @@ func vectorDifference(a, b cartesian) float64 {
 	}
 	return d
 }
-
-// Projections
 
 func applyAuthalicCoeffs(phi float64, c [6]float64) float64 {
 	sinPhi, cosPhi := math.Sin(phi), math.Cos(phi)
@@ -764,10 +742,11 @@ func sToAnchorInternal(s uint64, res int, invertJ, flipIJ bool) anchor {
 	return anchor{Q: q, Offset: ij{ox - oy, oy}, Flips: flips}
 }
 
-// Core Logic
+// Core Methods
 
-// Resolution extracts and returns the resolution of a given cell index.
-func Resolution(index uint64) int {
+// Resolution returns the resolution of the cell.
+func (c Cell) Resolution() int {
+	index := uint64(c)
 	if index == 0 {
 		return -1
 	}
@@ -790,30 +769,30 @@ func Resolution(index uint64) int {
 	return res
 }
 
-// Serialize converts a Cell object to a uint64 index value.
-func Serialize(c Cell) (uint64, error) {
-	if c.Resolution > MaxResolution {
-		return 0, fmt.Errorf("resolution %d too large", c.Resolution)
+// toCell serializes the struct data components back into a Cell ID.
+func (d cellData) toCell() (Cell, error) {
+	if d.Resolution > MaxResolution {
+		return 0, fmt.Errorf("resolution %d too large", d.Resolution)
 	}
-	if c.Resolution == -1 {
+	if d.Resolution == -1 {
 		return WorldCell, nil
 	}
 
 	quintantShift := uint32(HilbertStartBit)
-	r := uint32(c.Resolution) + 1
-	if c.Resolution >= FirstHilbertResolution {
-		r = 2*uint32(c.Resolution-FirstHilbertResolution+1) + 1
+	r := uint32(d.Resolution) + 1
+	if d.Resolution >= FirstHilbertResolution {
+		r = 2*uint32(d.Resolution-FirstHilbertResolution+1) + 1
 	}
 
-	o := origins[c.OriginID]
-	segmentN := (c.Segment + 5 - o.FirstQuintant) % 5
+	o := origins[d.OriginID]
+	segmentN := (d.Segment + 5 - o.FirstQuintant) % 5
 
 	var index uint64
-	if c.Resolution == 0 {
-		index = uint64(c.OriginID) << quintantShift
+	if d.Resolution == 0 {
+		index = uint64(d.OriginID) << quintantShift
 	} else {
-		quintant := 5*int(c.OriginID) + segmentN
-		if c.Resolution == MaxResolution {
+		quintant := 5*int(d.OriginID) + segmentN
+		if d.Resolution == MaxResolution {
 			var qVal int
 			if quintant <= 31 {
 				quintantShift = HilbertStartBit + 1
@@ -825,7 +804,7 @@ func Serialize(c Cell) (uint64, error) {
 				quintantShift = HilbertStartBit + 5
 				qVal = quintant - 40
 			} else {
-				return Serialize(Cell{c.OriginID, c.Segment, c.S >> 2, MaxResolution - 1})
+				return cellData{d.OriginID, d.Segment, d.S >> 2, MaxResolution - 1}.toCell()
 			}
 			index = uint64(qVal) << quintantShift
 		} else {
@@ -833,22 +812,23 @@ func Serialize(c Cell) (uint64, error) {
 		}
 	}
 
-	if c.Resolution >= FirstHilbertResolution {
-		hb := 2 * uint32(c.Resolution-FirstHilbertResolution+1)
-		if c.S >= (uint64(1) << hb) {
-			return 0, fmt.Errorf("S %d too large", c.S)
+	if d.Resolution >= FirstHilbertResolution {
+		hb := 2 * uint32(d.Resolution-FirstHilbertResolution+1)
+		if d.S >= (uint64(1) << hb) {
+			return 0, fmt.Errorf("S %d too large", d.S)
 		}
-		index += c.S << (quintantShift - hb)
+		index += d.S << (quintantShift - hb)
 	}
 	index |= 1 << (quintantShift - r)
-	return index, nil
+	return Cell(index), nil
 }
 
-// Deserialize extracts Cell properties from a given uint64 index.
-func Deserialize(index uint64) (Cell, error) {
-	res := Resolution(index)
+// data deserializes properties of the cell ID into a structured payload.
+func (c Cell) data() (cellData, error) {
+	index := uint64(c)
+	res := c.Resolution()
 	if res == -1 {
-		return Cell{0, 0, 0, -1}, nil
+		return cellData{0, 0, 0, -1}, nil
 	}
 	qShift := uint32(HilbertStartBit)
 	qOffset := 0
@@ -877,20 +857,20 @@ func Deserialize(index uint64) (Cell, error) {
 		seg = (topBits + origins[oid].FirstQuintant) % 5
 	}
 	if res < FirstHilbertResolution {
-		return Cell{oid, seg, 0, res}, nil
+		return cellData{oid, seg, 0, res}, nil
 	}
 	hb := 2 * uint32(res-FirstHilbertResolution+1)
 	s := (index & ((1 << qShift) - 1)) >> (qShift - hb)
-	return Cell{oid, seg, s, res}, nil
+	return cellData{oid, seg, s, res}, nil
 }
 
-// Children returns all children cells nested within the given index up to the childResolution.
-func Children(index uint64, childResolution int) ([]uint64, error) {
-	c, err := Deserialize(index)
+// Children returns the children or grandchildren cells of this Cell at the targeted resolution.
+func (c Cell) Children(childResolution int) ([]Cell, error) {
+	d, err := c.data()
 	if err != nil {
 		return nil, err
 	}
-	currentRes := c.Resolution
+	currentRes := d.Resolution
 	newRes := childResolution
 	if newRes == -1 {
 		newRes = currentRes + 1
@@ -903,11 +883,11 @@ func Children(index uint64, childResolution int) ([]uint64, error) {
 		return nil, fmt.Errorf("target resolution (%d) exceeds maximum (%d)", newRes, MaxResolution)
 	}
 	if newRes == currentRes {
-		return []uint64{index}, nil
+		return []Cell{c}, nil
 	}
 
-	newOriginIDs := []uint8{c.OriginID}
-	newSegments := []int{c.Segment}
+	newOriginIDs := []uint8{d.OriginID}
+	newSegments := []int{d.Segment}
 
 	if currentRes == -1 {
 		newOriginIDs = make([]uint8, 12)
@@ -930,18 +910,18 @@ func Children(index uint64, childResolution int) ([]uint64, error) {
 		childrenCount = 1 << (2 * resDiff)
 	}
 
-	var children []uint64
-	shiftedS := c.S
+	var children []Cell
+	shiftedS := d.S
 	if resDiff > 0 {
-		shiftedS = c.S << (2 * resDiff)
+		shiftedS = d.S << (2 * resDiff)
 	}
 
 	for _, newOid := range newOriginIDs {
 		for _, newSeg := range newSegments {
 			for i := 0; i < childrenCount; i++ {
 				newS := shiftedS + uint64(i)
-				newCell := Cell{newOid, newSeg, newS, newRes}
-				ser, err := Serialize(newCell)
+				newCellData := cellData{newOid, newSeg, newS, newRes}
+				ser, err := newCellData.toCell()
 				if err != nil {
 					return nil, err
 				}
@@ -952,13 +932,13 @@ func Children(index uint64, childResolution int) ([]uint64, error) {
 	return children, nil
 }
 
-// Parent returns the parent cell index for the specified index up to the parentResolution.
-func Parent(index uint64, parentResolution int) (uint64, error) {
-	c, err := Deserialize(index)
+// Parent returns the parent or grandparent Cell of this Cell at the requested resolution.
+func (c Cell) Parent(parentResolution int) (Cell, error) {
+	d, err := c.data()
 	if err != nil {
 		return 0, err
 	}
-	currentRes := c.Resolution
+	currentRes := d.Resolution
 	newRes := parentResolution
 	if newRes == -1 {
 		newRes = currentRes - 1
@@ -974,21 +954,19 @@ func Parent(index uint64, parentResolution int) (uint64, error) {
 		return 0, fmt.Errorf("target resolution (%d) must be <= current resolution (%d)", newRes, currentRes)
 	}
 	if newRes == currentRes {
-		return index, nil
+		return c, nil
 	}
 
 	resDiff := currentRes - newRes
-	shiftedS := c.S >> (2 * resDiff)
-	newCell := Cell{c.OriginID, c.Segment, shiftedS, newRes}
-	return Serialize(newCell)
+	shiftedS := d.S >> (2 * resDiff)
+	newCellData := cellData{d.OriginID, d.Segment, shiftedS, newRes}
+	return newCellData.toCell()
 }
 
-// Res0Cells generates a slice containing all resolution 0 cell indices.
-func Res0Cells() ([]uint64, error) {
-	return Children(WorldCell, 0)
+// Res0Cells generates a slice containing all resolution 0 cells.
+func Res0Cells() ([]Cell, error) {
+	return WorldCell.Children(0)
 }
-
-// Public API Methods (Using simplefeatures)
 
 // Area returns the area of a cell at a given resolution in square meters.
 func Area(resolution int) float64 {
@@ -1061,6 +1039,11 @@ func Area(resolution int) float64 {
 	return AuthalicAreaEarth / float64(NumCells(resolution))
 }
 
+// Area computes the area of the current Cell in square meters.
+func (c Cell) Area() float64 {
+	return Area(c.Resolution())
+}
+
 // NumCells returns the total number of cells globally across the designated resolution.
 func NumCells(resolution int) uint64 {
 	if resolution < 0 {
@@ -1082,13 +1065,13 @@ func NumCells(resolution int) uint64 {
 }
 
 // FromPoint converts a geom.XY (representing longitude, latitude in degrees) to an A5 cell ID.
-func FromPoint(pt geom.XY, resolution int) (uint64, error) {
+func FromPoint(pt geom.XY, resolution int) (Cell, error) {
 	if resolution == -1 {
 		return WorldCell, nil
 	}
 	ll := lonLat{pt.X, pt.Y}
 
-	estimateFunc := func(ll lonLat, res int) (Cell, error) {
+	estimateFunc := func(ll lonLat, res int) (cellData, error) {
 		sph := fromLonLat(ll)
 		var nearest *origin
 		minD := math.Inf(1)
@@ -1115,7 +1098,7 @@ func FromPoint(pt geom.XY, resolution int) (uint64, error) {
 		seg := (nearest.FirstQuintant + fr2) % 5
 
 		if res < FirstHilbertResolution {
-			return Cell{nearest.ID, seg, 0, res}, nil
+			return cellData{nearest.ID, seg, 0, res}, nil
 		}
 		if quintant != 0 {
 			a := -2.0 * piOver5 * float64(quintant)
@@ -1143,7 +1126,7 @@ func FromPoint(pt geom.XY, resolution int) (uint64, error) {
 		if rev {
 			s = (1 << (2 * (res - FirstHilbertResolution + 1))) - s - 1
 		}
-		return Cell{nearest.ID, seg, s, res}, nil
+		return cellData{nearest.ID, seg, s, res}, nil
 	}
 
 	if resolution < FirstHilbertResolution {
@@ -1151,7 +1134,7 @@ func FromPoint(pt geom.XY, resolution int) (uint64, error) {
 		if err != nil {
 			return 0, err
 		}
-		return Serialize(est)
+		return est.toCell()
 	}
 
 	samples := []lonLat{ll}
@@ -1165,7 +1148,7 @@ func FromPoint(pt geom.XY, resolution int) (uint64, error) {
 	}
 
 	type hit struct {
-		c Cell
+		c cellData
 		d float64
 	}
 	var hits []hit
@@ -1176,7 +1159,8 @@ func FromPoint(pt geom.XY, resolution int) (uint64, error) {
 		if err != nil {
 			return 0, err
 		}
-		k, _ := Serialize(est)
+		kCell, _ := est.toCell()
+		k := uint64(kCell)
 		if !seen[k] {
 			seen[k] = true
 			d, err := containsPoint(est, ll)
@@ -1184,26 +1168,32 @@ func FromPoint(pt geom.XY, resolution int) (uint64, error) {
 				return 0, err
 			}
 			if d > 0 {
-				return k, nil
+				return kCell, nil
 			}
 			hits = append(hits, hit{est, d})
 		}
 	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].d > hits[j].d })
-	return Serialize(hits[0].c)
+	return hits[0].c.toCell()
 }
 
-// Center returns the center of the cell as a geom.XY point in degrees.
-func Center(cellID uint64) (geom.XY, error) {
-	if cellID == WorldCell {
+// FromLatLng converts latitude and longitude (in degrees) to an A5 cell ID.
+// This is a convenience wrapper around FromPoint that doesn't require the geom package.
+func FromLatLng(lat, lng float64, resolution int) (Cell, error) {
+	return FromPoint(geom.XY{X: lng, Y: lat}, resolution)
+}
+
+// Center returns the geographic centerpoint of the cell.
+func (c Cell) Center() (geom.XY, error) {
+	if c == WorldCell {
 		return geom.XY{X: 0, Y: 0}, nil
 	}
-	c, err := Deserialize(cellID)
+	d, err := c.data()
 	if err != nil {
 		return geom.XY{}, err
 	}
 
-	pent, err := getPentagon(c)
+	pent, err := getPentagon(d)
 	if err != nil {
 		return geom.XY{}, err
 	}
@@ -1215,7 +1205,7 @@ func Center(cellID uint64) (geom.XY, error) {
 	n := float64(len(pent.Vertices))
 	faceCent := face{sumX / n, sumY / n}
 
-	sph, err := dodecahedronInverse(faceCent, c.OriginID)
+	sph, err := dodecahedronInverse(faceCent, d.OriginID)
 	if err != nil {
 		return geom.XY{}, err
 	}
@@ -1225,24 +1215,24 @@ func Center(cellID uint64) (geom.XY, error) {
 
 // Boundary returns the spatial boundary of the cell as a simplefeatures geom.Polygon.
 // segments defines interpolation density (pass 0 for default resolution-based interpolation).
-func Boundary(cellID uint64, segments int) (geom.Polygon, error) {
-	if cellID == WorldCell {
+func (c Cell) Boundary(segments int) (geom.Polygon, error) {
+	if c == WorldCell {
 		return geom.Polygon{}, fmt.Errorf("WorldCell is unbounded")
 	}
-	c, err := Deserialize(cellID)
+	d, err := c.data()
 	if err != nil {
 		return geom.Polygon{}, err
 	}
 
 	if segments <= 0 {
 		segments = 1
-		maxP := 6 - c.Resolution
+		maxP := 6 - d.Resolution
 		if maxP > 0 {
 			segments = 1 << maxP
 		}
 	}
 
-	pent, err := getPentagon(c)
+	pent, err := getPentagon(d)
 	if err != nil {
 		return geom.Polygon{}, err
 	}
@@ -1264,7 +1254,7 @@ func Boundary(cellID uint64, segments int) (geom.Polygon, error) {
 
 	var lls []lonLat
 	for _, v := range split {
-		sph, _ := dodecahedronInverse(v, c.OriginID)
+		sph, _ := dodecahedronInverse(v, d.OriginID)
 		lls = append(lls, toLonLat(sph))
 	}
 	norm := normalizeLongitudes(lls)
@@ -1284,6 +1274,30 @@ func Boundary(cellID uint64, segments int) (geom.Polygon, error) {
 	return geom.NewPolygon([]geom.LineString{ring}), nil
 }
 
+// String returns the string representation of the Cell index (as a hex string).
+func (c Cell) String() string {
+	return fmt.Sprintf("%x", uint64(c))
+}
+
+// IsValid returns if a Cell is a valid cell inside the bounds of the A5 index.
+func (c Cell) IsValid() bool {
+	if c == InvalidCell {
+		return false
+	}
+	_, err := c.data()
+	return err == nil
+}
+
+// CellFromString returns a Cell parsed from a string.
+// Should call c.IsValid() to check if the Cell is valid before using it.
+func CellFromString(s string) Cell {
+	val, err := strconv.ParseUint(s, 16, 64)
+	if err != nil {
+		return InvalidCell
+	}
+	return Cell(val)
+}
+
 func signedArea(vertices []face) float64 {
 	n := len(vertices)
 	var area float64
@@ -1298,13 +1312,13 @@ func isWindingCorrect(vertices []face) bool {
 	return signedArea(vertices) >= 0
 }
 
-func getPentagon(c Cell) (pentagonShape, error) {
-	o := origins[c.OriginID]
+func getPentagon(d cellData) (pentagonShape, error) {
+	o := origins[d.OriginID]
 	step := 1
 	if isLayoutClockwise(o.Orientation) {
 		step = -1
 	}
-	fr := (c.Segment + 5 - o.FirstQuintant) % 5
+	fr := (d.Segment + 5 - o.FirstQuintant) % 5
 	so := (step * fr) % 5
 	q := (o.FirstQuintant + so) % 5
 	if so < 0 {
@@ -1312,7 +1326,7 @@ func getPentagon(c Cell) (pentagonShape, error) {
 	}
 	orient := o.Orientation[fr]
 
-	switch c.Resolution {
+	switch d.Resolution {
 	case FirstHilbertResolution - 1:
 		var r [5]face
 		ang := float64(q) * twoPiOver5
@@ -1336,12 +1350,12 @@ func getPentagon(c Cell) (pentagonShape, error) {
 		return pentagonShape{r[:]}, nil
 	}
 
-	hRes := c.Resolution - FirstHilbertResolution + 1
+	hRes := d.Resolution - FirstHilbertResolution + 1
 	rev := orient == vu || orient == wu || orient == vw
 	invJ := orient == wv || orient == vw
 	flip := orient == wu || orient == uw
 
-	sIn := c.S
+	sIn := d.S
 	if rev {
 		sIn = (1 << (2 * hRes)) - sIn - 1
 	}
@@ -1408,10 +1422,10 @@ func getPentagon(c Cell) (pentagonShape, error) {
 	return pentagonShape{p}, nil
 }
 
-func containsPoint(c Cell, ll lonLat) (float64, error) {
+func containsPoint(d cellData, ll lonLat) (float64, error) {
 	sph := fromLonLat(ll)
-	dFace, _ := dodecahedronForward(sph, c.OriginID)
-	pent, err := getPentagon(c)
+	dFace, _ := dodecahedronForward(sph, d.OriginID)
+	pent, err := getPentagon(d)
 	if err != nil {
 		return -1, err
 	}

@@ -22,18 +22,18 @@ func TestFromPointBasicCases(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			cellID, err := FromPoint(geom.XY{X: tc.lon, Y: tc.lat}, tc.res)
+			cell, err := FromPoint(geom.XY{X: tc.lon, Y: tc.lat}, tc.res)
 			if err != nil {
 				t.Fatalf("FromPoint error: %v", err)
 			}
-			cell, err := Deserialize(cellID)
+			d, err := cell.data()
 			if err != nil {
-				t.Fatalf("Deserialize error: %v", err)
+				t.Fatalf("Cell data error: %v", err)
 			}
 			t.Logf("CellID: %x, OriginID: %d, Segment: %d, S: %d, Res: %d",
-				cellID, cell.OriginID, cell.Segment, cell.S, cell.Resolution)
+				cell, d.OriginID, d.Segment, d.S, d.Resolution)
 
-			center, err := Center(cellID)
+			center, err := cell.Center()
 			if err != nil {
 				t.Fatalf("Center error: %v", err)
 			}
@@ -108,7 +108,7 @@ func TestIJToS(t *testing.T) {
 
 func TestSToAnchorAndBack(t *testing.T) {
 	res := 3
-	for s := uint64(0); s < 16; s++ {
+	for s := range uint64(16) {
 		anchor := sToAnchorInternal(s, res, false, false)
 		ijPt := ij{anchor.Offset.X, anchor.Offset.Y}
 		sBack := ijToSInternal(ijPt.X, ijPt.Y, false, false, res)
@@ -129,17 +129,17 @@ func TestPentagonVertices(t *testing.T) {
 
 	for _, hex := range testCases {
 		t.Run(hex, func(t *testing.T) {
-			cellID, err := ParseHex(hex)
-			if err != nil {
-				t.Fatalf("ParseHex error: %v", err)
+			cell := CellFromString(hex)
+			if !cell.IsValid() {
+				t.Fatalf("CellFromString error for hex %s", hex)
 			}
 
-			cell, err := Deserialize(cellID)
+			d, err := cell.data()
 			if err != nil {
-				t.Fatalf("Deserialize error: %v", err)
+				t.Fatalf("Cell data error: %v", err)
 			}
 
-			pent, err := getPentagon(cell)
+			pent, err := getPentagon(d)
 			if err != nil {
 				t.Fatalf("getPentagon error: %v", err)
 			}
@@ -165,26 +165,26 @@ func TestRes0Cells(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Res0Cells error: %v", err)
 			}
-			cellID := cells[0]
+			cell := cells[0]
 			if res > 0 {
-				children, err := Children(cellID, res)
+				children, err := cell.Children(res)
 				if err != nil {
 					t.Fatalf("Children error: %v", err)
 				}
-				cellID = children[0]
+				cell = children[0]
 			}
 
-			cell, err := Deserialize(cellID)
+			d, err := cell.data()
 			if err != nil {
-				t.Fatalf("Deserialize error: %v", err)
+				t.Fatalf("Cell data error: %v", err)
 			}
 
-			pent, err := getPentagon(cell)
+			pent, err := getPentagon(d)
 			if err != nil {
 				t.Fatalf("getPentagon error: %v", err)
 			}
 
-			t.Logf("Res %d Cell %x: %d vertices", res, cellID, len(pent.Vertices))
+			t.Logf("Res %d Cell %x: %d vertices", res, cell, len(pent.Vertices))
 		})
 	}
 }
