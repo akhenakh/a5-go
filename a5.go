@@ -6,14 +6,9 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strconv"
 
 	"github.com/peterstace/simplefeatures/geom"
 )
-
-// ============================================================================
-// Constants
-// ============================================================================
 
 const (
 	PHI                   = 1.618033988749895  // (1 + sqrt(5)) / 2
@@ -37,10 +32,6 @@ var (
 	DIHEDRAL_ANGLE    = 2.0344439357957027 // 2 * atan(φ)
 	INTERHEDRAL_ANGLE = 1.1071487177940904 // π - dihedral_angle
 )
-
-// ============================================================================
-// Types
-// ============================================================================
 
 type Degrees float64
 type Radians float64
@@ -121,9 +112,7 @@ type Origin struct {
 	FirstQuintant int
 }
 
-// ============================================================================
 // Global State & Precomputations
-// ============================================================================
 
 var (
 	globalOrigins            [12]Origin
@@ -190,7 +179,10 @@ func initPentagonConstants() {
 		}
 	}
 
-	bisectorAngle := math.Atan2(1.6149108024237764, 0.7885966681787006) - PI_OVER_5
+	// bisectorAngle is computed from the transformed vertex c (pentagonVertices[2])
+	// matching Rust: let bisector_angle = c.y().atan2(c.x()) - PI_OVER_5.get();
+	c := pentagonVertices[2]
+	bisectorAngle := math.Atan2(c.Y, c.X) - PI_OVER_5
 	l := DISTANCE_TO_EDGE / math.Cos(PI_OVER_5)
 	vAng, wAng := bisectorAngle+PI_OVER_5, bisectorAngle-PI_OVER_5
 
@@ -233,21 +225,21 @@ func initOrigins() {
 		STEP_CCW, STEP_CW, STEP_CW, STEP_CW, JUMP, JUMP,
 	}
 
-	rawOrigins := make([]Origin, 12)
-	rawOrigins[0] = Origin{Axis: Spherical{0, 0}, Angle: 0, Quat: QUATERNIONS[0]}
-	for i := 0; i < 5; i++ {
+	rawOrigins := make([]Origin, 0, 12)
+	rawOrigins = append(rawOrigins, Origin{Axis: Spherical{0, 0}, Angle: 0, Quat: QUATERNIONS[0]})
+	for i := range 5 {
 		a := float64(i) * TWO_PI_OVER_5
-		rawOrigins[i+1] = Origin{Axis: Spherical{a, INTERHEDRAL_ANGLE}, Angle: PI_OVER_5, Quat: QUATERNIONS[i+1]}
-		rawOrigins[(i+3)%5+6] = Origin{Axis: Spherical{a + PI_OVER_5, math.Pi - INTERHEDRAL_ANGLE}, Angle: PI_OVER_5, Quat: QUATERNIONS[(i+3)%5+6]}
+		rawOrigins = append(rawOrigins, Origin{Axis: Spherical{a, INTERHEDRAL_ANGLE}, Angle: PI_OVER_5, Quat: QUATERNIONS[i+1]})
+		rawOrigins = append(rawOrigins, Origin{Axis: Spherical{a + PI_OVER_5, math.Pi - INTERHEDRAL_ANGLE}, Angle: PI_OVER_5, Quat: QUATERNIONS[(i+3)%5+6]})
 	}
-	rawOrigins[11] = Origin{Axis: Spherical{0, math.Pi}, Angle: 0, Quat: QUATERNIONS[11]}
+	rawOrigins = append(rawOrigins, Origin{Axis: Spherical{0, math.Pi}, Angle: 0, Quat: QUATERNIONS[11]})
 
 	for newID, origID := range ORIGIN_ORDER {
 		o := rawOrigins[origID]
 		o.ID = uint8(newID)
 		o.InverseQuat = [4]float64{-o.Quat[0], -o.Quat[1], -o.Quat[2], o.Quat[3]}
-		o.Orientation = LAYOUTS[o.ID]
-		o.FirstQuintant = QUINTANT_FIRST[o.ID]
+		o.Orientation = LAYOUTS[origID]
+		o.FirstQuintant = QUINTANT_FIRST[origID]
 		globalOrigins[newID] = o
 	}
 }
@@ -275,7 +267,7 @@ func initCRS() {
 	phiMid := math.Atan(DISTANCE_TO_EDGE)
 
 	for _, o := range globalOrigins {
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			tVert := float64(2*i+1) * math.Pi / 5.0
 			tMid := float64(2*i) * math.Pi / 5.0
 			add(transformQuat(toCartesian(Spherical{tVert + o.Angle, phiVert}), o.Quat))
@@ -287,13 +279,13 @@ func initCRS() {
 
 func initDodecahedronCaches() {
 	// Must initialize FaceTriangles first
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		globalFaceTriangles[i] = computeFaceTriangle(i, false, false)
 		globalFaceTriangles[10+i] = computeFaceTriangle(i, true, false)
 		globalFaceTriangles[20+i] = computeFaceTriangle(i, true, true)
 	}
-	for o := 0; o < 12; o++ {
-		for i := 0; i < 10; i++ {
+	for o := range 12 {
+		for i := range 10 {
 			globalSphericalTriangles[10*o+i] = computeSphericalTriangle(i, uint8(o), false)
 			globalSphericalTriangles[120+10*o+i] = computeSphericalTriangle(i, uint8(o), true)
 		}
@@ -308,9 +300,7 @@ func initCap() {
 	}
 }
 
-// ============================================================================
 // Math & Geometric Operations
-// ============================================================================
 
 func toCartesian(s Spherical) Cartesian {
 	sinPhi := math.Sin(s.Phi)
@@ -379,9 +369,7 @@ func vectorDifference(a, b Cartesian) float64 {
 	return d
 }
 
-// ============================================================================
 // Projections
-// ============================================================================
 
 func applyAuthalicCoeffs(phi float64, c [6]float64) float64 {
 	sinPhi, cosPhi := math.Sin(phi), math.Cos(phi)
@@ -425,7 +413,7 @@ func polyhedralForward(v Cartesian, sph SphericalTriangle, face FaceTriangle) Fa
 	ccd := cross(b, c)
 	tbcd := dot(z, ccd)
 	tacd := dot(a, ccd)
-	p := normalizeCartesian(subtract(Cartesian{a.X * tbcd, a.Y * tbcd, a.Z * tbcd}, Cartesian{z.X * tacd, z.Y * tacd, z.Z * tacd}))
+	p := normalizeCartesian(subtract(Cartesian{z.X * tacd, z.Y * tacd, z.Z * tacd}, Cartesian{a.X * tbcd, a.Y * tbcd, a.Z * tbcd}))
 
 	h := vectorDifference(a, v) / vectorDifference(a, p)
 	scaledArea := h / sphericalTriangleArea(a, b, c)
@@ -603,9 +591,7 @@ func computeSphericalTriangle(idx int, originID uint8, reflected bool) Spherical
 	return SphericalTriangle{sv[0], sv[1], sv[2]}
 }
 
-// ============================================================================
 // Hilbert / Lattice Math
-// ============================================================================
 
 func ijToQuaternary(u, v float64, flips [2]int8) uint8 {
 	var a, b, c float64
@@ -735,7 +721,7 @@ func ijToSInternal(u, v float64, invertJ, flipIJ bool, res int) uint64 {
 		pattern = &PATTERN_FLIPPED_REVERSED
 	}
 
-	for i := 0; i < res; i++ {
+	for i := range res {
 		nextFlips := quaternaryToFlips(digits[i])
 		flips[0] *= nextFlips[0]
 		flips[1] *= nextFlips[1]
@@ -784,9 +770,7 @@ func sToAnchorInternal(s uint64, res int, invertJ, flipIJ bool) Anchor {
 	return Anchor{Q: q, Offset: IJ{ox - oy, oy}, Flips: flips}
 }
 
-// ============================================================================
 // Core Logic
-// ============================================================================
 
 func GetResolution(index uint64) int {
 	if index == 0 {
@@ -879,9 +863,10 @@ func Deserialize(index uint64) (A5Cell, error) {
 			mb = 3
 		}
 		qShift = HILBERT_START_BIT + mb
-		if mb == 3 {
+		switch mb {
+		case 3:
 			qOffset = 32
-		} else if mb == 5 {
+		case 5:
 			qOffset = 40
 		}
 	}
@@ -902,9 +887,108 @@ func Deserialize(index uint64) (A5Cell, error) {
 	return A5Cell{oid, seg, s, res}, nil
 }
 
-// ============================================================================
+func CellToChildren(index uint64, childResolution int) ([]uint64, error) {
+	cell, err := Deserialize(index)
+	if err != nil {
+		return nil, err
+	}
+	currentRes := cell.Resolution
+	newRes := childResolution
+	if newRes == -1 {
+		newRes = currentRes + 1
+	}
+
+	if newRes < currentRes {
+		return nil, fmt.Errorf("target resolution (%d) must be >= current resolution (%d)", newRes, currentRes)
+	}
+	if newRes > MAX_RESOLUTION {
+		return nil, fmt.Errorf("target resolution (%d) exceeds maximum (%d)", newRes, MAX_RESOLUTION)
+	}
+	if newRes == currentRes {
+		return []uint64{index}, nil
+	}
+
+	newOriginIDs := []uint8{cell.OriginID}
+	newSegments := []int{cell.Segment}
+
+	if currentRes == -1 {
+		newOriginIDs = make([]uint8, 12)
+		for i := range 12 {
+			newOriginIDs[i] = uint8(i)
+		}
+	}
+
+	if (currentRes == -1 && newRes > 0) || currentRes == 0 {
+		newSegments = []int{0, 1, 2, 3, 4}
+	}
+
+	resDiff := newRes - max(currentRes, FIRST_HILBERT_RESOLUTION-1)
+	var childrenCount int
+	if resDiff <= 0 {
+		childrenCount = 1
+	} else if resDiff > 20 {
+		return nil, fmt.Errorf("resolution difference too large")
+	} else {
+		childrenCount = 1 << (2 * resDiff)
+	}
+
+	var children []uint64
+	shiftedS := cell.S
+	if resDiff > 0 {
+		shiftedS = cell.S << (2 * resDiff)
+	}
+
+	for _, newOid := range newOriginIDs {
+		for _, newSeg := range newSegments {
+			for i := 0; i < childrenCount; i++ {
+				newS := shiftedS + uint64(i)
+				newCell := A5Cell{newOid, newSeg, newS, newRes}
+				ser, err := Serialize(newCell)
+				if err != nil {
+					return nil, err
+				}
+				children = append(children, ser)
+			}
+		}
+	}
+	return children, nil
+}
+
+func CellToParent(index uint64, parentResolution int) (uint64, error) {
+	cell, err := Deserialize(index)
+	if err != nil {
+		return 0, err
+	}
+	currentRes := cell.Resolution
+	newRes := parentResolution
+	if newRes == -1 {
+		newRes = currentRes - 1
+	}
+
+	if newRes == -1 {
+		return WORLD_CELL, nil
+	}
+	if newRes < 0 {
+		return 0, fmt.Errorf("target resolution (%d) cannot be negative", newRes)
+	}
+	if newRes > currentRes {
+		return 0, fmt.Errorf("target resolution (%d) must be <= current resolution (%d)", newRes, currentRes)
+	}
+	if newRes == currentRes {
+		return index, nil
+	}
+
+	resDiff := currentRes - newRes
+	shiftedS := cell.S >> (2 * resDiff)
+	newCell := A5Cell{cell.OriginID, cell.Segment, shiftedS, newRes}
+	return Serialize(newCell)
+}
+
+func GetRes0Cells() ([]uint64, error) {
+	return CellToChildren(WORLD_CELL, 0)
+}
+
 // Public API Methods (Using simplefeatures)
-// ============================================================================
 
 // CellArea returns the area of a cell at a given resolution in square meters.
 func CellArea(resolution int) float64 {
@@ -1017,7 +1101,7 @@ func LonLatToCell(pt geom.XY, resolution int) (uint64, error) {
 		}
 		dFace, _ := dodecahedronForward(sph, nearest.ID)
 		polar := toPolar(dFace)
-		quintant := int(math.Floor(polar.Gamma/TWO_PI_OVER_5)+5) % 5
+		quintant := (int(math.Round(polar.Gamma/TWO_PI_OVER_5)) + 5) % 5
 
 		isCw := isLayoutClockwise(nearest.Orientation)
 		step := 1
@@ -1071,7 +1155,7 @@ func LonLatToCell(pt geom.XY, resolution int) (uint64, error) {
 
 	samples := []LonLat{lonlat}
 	scale := 50.0 / math.Pow(2.0, float64(1+resolution-FIRST_HILBERT_RESOLUTION))
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		r := (float64(i) / 25.0) * scale
 		samples = append(samples, LonLat{
 			Lon: lonlat.Lon + math.Cos(float64(i))*r,
@@ -1111,7 +1195,7 @@ func LonLatToCell(pt geom.XY, resolution int) (uint64, error) {
 // CellToLonLat returns the center of the cell as a geom.XY point in degrees.
 func CellToLonLat(cellID uint64) (geom.XY, error) {
 	if cellID == WORLD_CELL {
-		return geom.XY{0, 0}, nil
+		return geom.XY{X: 0, Y: 0}, nil
 	}
 	c, err := Deserialize(cellID)
 	if err != nil {
@@ -1165,7 +1249,7 @@ func CellToBoundary(cellID uint64, segments int) (geom.Polygon, error) {
 	var split []Face
 	if segments > 1 {
 		nv := len(pent.Vertices)
-		for i := 0; i < nv; i++ {
+		for i := range nv {
 			v1, v2 := pent.Vertices[i], pent.Vertices[(i+1)%nv]
 			split = append(split, v1)
 			for j := 1; j < segments; j++ {
@@ -1199,6 +1283,20 @@ func CellToBoundary(cellID uint64, segments int) (geom.Polygon, error) {
 	return geom.NewPolygon([]geom.LineString{ring}), nil
 }
 
+func signedArea(vertices []Face) float64 {
+	n := len(vertices)
+	var area float64
+	for i := range n {
+		j := (i + 1) % n
+		area += (vertices[j].X - vertices[i].X) * (vertices[j].Y + vertices[i].Y)
+	}
+	return area
+}
+
+func isWindingCorrect(vertices []Face) bool {
+	return signedArea(vertices) >= 0
+}
+
 func getPentagon(c A5Cell) (PentagonShape, error) {
 	o := globalOrigins[c.OriginID]
 	step := 1
@@ -1213,16 +1311,21 @@ func getPentagon(c A5Cell) (PentagonShape, error) {
 	}
 	orient := o.Orientation[fr]
 
-	if c.Resolution == FIRST_HILBERT_RESOLUTION-1 {
+	switch c.Resolution {
+	case FIRST_HILBERT_RESOLUTION - 1:
 		var r [5]Face
 		ang := float64(q) * TWO_PI_OVER_5
 		cosA, sinA := math.Cos(ang), math.Sin(ang)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			f := triangleVertices[i]
 			r[i] = Face{f.X*cosA - f.Y*sinA, f.X*sinA + f.Y*cosA}
 		}
-		return PentagonShape{r[:3]}, nil
-	} else if c.Resolution == FIRST_HILBERT_RESOLUTION-2 {
+		vertices := r[:3]
+		if !isWindingCorrect(vertices) {
+			vertices[0], vertices[2] = vertices[2], vertices[0]
+		}
+		return PentagonShape{vertices}, nil
+	case FIRST_HILBERT_RESOLUTION - 2:
 		var r [5]Face
 		v := triangleVertices[1]
 		for i := 0; i < 5; i++ {
@@ -1314,7 +1417,7 @@ func containsPoint(c A5Cell, ll LonLat) (float64, error) {
 
 	dMax := 1.0
 	n := len(pent.Vertices)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		v1 := pent.Vertices[i]
 		v2 := pent.Vertices[(i+1)%n]
 		dx, dy := v1.X-v2.X, v1.Y-v2.Y
@@ -1328,100 +1431,4 @@ func containsPoint(c A5Cell, ll LonLat) (float64, error) {
 		}
 	}
 	return dMax, nil
-}
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-func degToRad(d float64) float64 { return d * math.Pi / 180.0 }
-func radToDeg(r float64) float64 { return r * 180.0 / math.Pi }
-
-func fromLonLat(ll LonLat) Spherical {
-	theta := degToRad(ll.Lon + LONGITUDE_OFFSET)
-	phi := math.Pi/2.0 - authalicForward(degToRad(ll.Lat))
-	return Spherical{theta, phi}
-}
-
-func toLonLat(s Spherical) LonLat {
-	lon := radToDeg(s.Theta) - LONGITUDE_OFFSET
-	lat := radToDeg(authalicInverse(math.Pi/2.0 - s.Phi))
-	return LonLat{lon, lat}
-}
-
-func haversine(p, axis Spherical) float64 {
-	dtheta := axis.Theta - p.Theta
-	dphi := axis.Phi - p.Phi
-	a1 := math.Sin(dphi / 2.0)
-	a2 := math.Sin(dtheta / 2.0)
-	return a1*a1 + a2*a2*math.Sin(p.Phi)*math.Sin(axis.Phi)
-}
-
-func normalizeLongitudes(contour []LonLat) []LonLat {
-	if len(contour) == 0 {
-		return contour
-	}
-	var cx, cy, cz float64
-	for _, pt := range contour {
-		c := toCartesian(fromLonLat(pt))
-		cx += c.X
-		cy += c.Y
-		cz += c.Z
-	}
-	cLen := math.Sqrt(cx*cx + cy*cy + cz*cz)
-	if cLen > 0 {
-		cx /= cLen
-		cy /= cLen
-		cz /= cLen
-	}
-
-	centSph := toSpherical(Cartesian{cx, cy, cz})
-	centLL := toLonLat(centSph)
-	cLon := centLL.Lon
-
-	if centLL.Lat < -89.99 || centLL.Lat > 89.99 {
-		cLon = contour[0].Lon
-	}
-	cLon = math.Mod(math.Mod(cLon+180.0, 360.0)+360.0, 360.0) - 180.0
-
-	res := make([]LonLat, len(contour))
-	for i, pt := range contour {
-		lon := pt.Lon
-		for lon-cLon > 180.0 {
-			lon -= 360.0
-		}
-		for lon-cLon < -180.0 {
-			lon += 360.0
-		}
-		res[i] = LonLat{lon, pt.Lat}
-	}
-	return res
-}
-
-// HexToU64 utility helper
-func HexToU64(hex string) (uint64, error) {
-	return strconv.ParseUint(hex, 16, 64)
-}
-
-// U64ToHex utility helper
-func U64ToHex(val uint64) string {
-	return fmt.Sprintf("%x", val)
-}
-
-func isLayoutClockwise(layout []Orientation) bool {
-	// CLOCKWISE_FAN
-	if layout[0] == VU && layout[1] == UW && layout[2] == VW && layout[3] == VW && layout[4] == VW {
-		return true
-	}
-	// CLOCKWISE_STEP
-	if layout[0] == WU && layout[1] == UW && layout[2] == VW && layout[3] == VU && layout[4] == UW {
-		return true
-	}
-	return false
-}
-
-func normalizeGamma(gamma float64) float64 {
-	segment := gamma / TWO_PI_OVER_5
-	sCenter := math.Round(segment)
-	return (segment - sCenter) * TWO_PI_OVER_5
 }
