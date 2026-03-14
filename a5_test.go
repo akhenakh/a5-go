@@ -11,9 +11,7 @@ import (
 	"github.com/peterstace/simplefeatures/geom"
 )
 
-// ============================================================================
 // Types for GeoJSON Parsing
-// ============================================================================
 
 type geoJSONProperties struct {
 	Name string `json:"name"`
@@ -34,8 +32,6 @@ type geoJSONFeatureCollection struct {
 
 func loadPopulatedPlaces(t *testing.T) geoJSONFeatureCollection {
 	t.Helper()
-	// Assumes the testdata directory is alongside this test file.
-	// You can adjust this path depending on your project layout.
 	data, err := os.ReadFile("testdata/ne_50m_populated_places_nameonly.json")
 	if err != nil {
 		t.Skipf("Skipping test, could not load populated places data: %v", err)
@@ -48,22 +44,18 @@ func loadPopulatedPlaces(t *testing.T) geoJSONFeatureCollection {
 	return fc
 }
 
-// ============================================================================
-// Tests
-// ============================================================================
-
 func TestWorldCellForResolutionMinus1(t *testing.T) {
-	cellID, err := LonLatToCell(geom.XY{X: 0.0, Y: 0.0}, -1)
+	cellID, err := FromPoint(geom.XY{X: 0.0, Y: 0.0}, -1)
 	if err != nil {
 		t.Fatalf("Failed to get cell: %v", err)
 	}
-	if cellID != WORLD_CELL {
-		t.Errorf("Expected WORLD_CELL (0), got %d", cellID)
+	if cellID != WorldCell {
+		t.Errorf("Expected WorldCell (0), got %d", cellID)
 	}
 }
 
 func TestWorldCellCenter(t *testing.T) {
-	pt, err := CellToLonLat(WORLD_CELL)
+	pt, err := Center(WorldCell)
 	if err != nil {
 		t.Fatalf("Failed to get center: %v", err)
 	}
@@ -73,29 +65,26 @@ func TestWorldCellCenter(t *testing.T) {
 }
 
 func TestWorldCellBoundary(t *testing.T) {
-	// In the Go port, calling CellToBoundary on WORLD_CELL returns an error
-	// because it is theoretically unbounded and simplefeatures Polygons require finite bounds.
-	_, err := CellToBoundary(WORLD_CELL, 0)
+	_, err := Boundary(WorldCell, 0)
 	if err == nil {
-		t.Errorf("Expected error when requesting boundary for WORLD_CELL, got nil")
-	} else if err.Error() != "WORLD_CELL is unbounded" {
-		t.Errorf("Expected 'WORLD_CELL is unbounded' error, got: %v", err)
+		t.Errorf("Expected error when requesting boundary for WorldCell, got nil")
+	} else if err.Error() != "WorldCell is unbounded" {
+		t.Errorf("Expected 'WorldCell is unbounded' error, got: %v", err)
 	}
 }
 
 func TestAntimeridianCellLongitudeSpan(t *testing.T) {
 	antimeridianCells := []string{"eb60000000000000", "2e00000000000000"}
-	// 0 acts as 'auto' / None in the Go port (uses resolution defaults)
 	segments := []int{1, 10, 0}
 
 	for _, cellHex := range antimeridianCells {
-		cellID, err := HexToU64(cellHex)
+		cellID, err := ParseHex(cellHex)
 		if err != nil {
 			t.Fatalf("Failed to parse hex %s: %v", cellHex, err)
 		}
 
 		for _, seg := range segments {
-			boundary, err := CellToBoundary(cellID, seg)
+			boundary, err := Boundary(cellID, seg)
 			if err != nil {
 				t.Fatalf("Failed to get boundary for cell %s with %d segments: %v", cellHex, seg, err)
 			}
@@ -126,10 +115,10 @@ func TestAntimeridianCellLongitudeSpan(t *testing.T) {
 func TestCellBoundaryContainsOriginalPoint(t *testing.T) {
 	populatedPlaces := loadPopulatedPlaces(t)
 
-	var testPoints []LonLat
+	var testPoints []lonLat
 	for _, feature := range populatedPlaces.Features {
 		if len(feature.Geometry.Coordinates) >= 2 {
-			testPoints = append(testPoints, LonLat{
+			testPoints = append(testPoints, lonLat{
 				Lon: feature.Geometry.Coordinates[0],
 				Lat: feature.Geometry.Coordinates[1],
 			})
@@ -137,7 +126,7 @@ func TestCellBoundaryContainsOriginalPoint(t *testing.T) {
 	}
 
 	t.Logf("Testing with %d points from GeoJSON file", len(testPoints))
-	t.Logf("Skipping resolution %d as LonLatToCell is not completely accurate for polar extremes yet", MAX_RESOLUTION)
+	t.Logf("Skipping resolution %d as FromPoint is not completely accurate for polar extremes yet", MaxResolution)
 
 	var failures []string
 
@@ -148,20 +137,18 @@ func TestCellBoundaryContainsOriginalPoint(t *testing.T) {
 		}
 		pointKey := fmt.Sprintf("Point %d - %s (%f, %f)", i, featureName, pt.Lon, pt.Lat)
 
-		for res := 1; res < MAX_RESOLUTION; res++ {
-			// Skip poles and MAX_RESOLUTION due to known edge cases
+		for res := 1; res < MaxResolution; res++ {
 			if math.Abs(pt.Lat) > 80.0 {
 				continue
 			}
 
-			cellID, err := LonLatToCell(geom.XY{X: pt.Lon, Y: pt.Lat}, res)
+			cellID, err := FromPoint(geom.XY{X: pt.Lon, Y: pt.Lat}, res)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s Res %d: Error getting cell ID: %v", pointKey, res, err))
 				continue
 			}
 
-			// Ensure boundary generation doesn't panic/error
-			_, err = CellToBoundary(cellID, 0)
+			_, err = Boundary(cellID, 0)
 			if err != nil {
 				failures = append(failures, fmt.Sprintf("%s Res %d: Error getting boundary: %v", pointKey, res, err))
 				continue
